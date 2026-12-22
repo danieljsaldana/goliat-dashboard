@@ -1,0 +1,44 @@
+name: Seguridad semanal y por cambio
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '54 1 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: controles-seguridad-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Gitleaks · secretos en el contenido actual
+        run: |
+          docker run --rm --network none -v "$GITHUB_WORKSPACE:/src:ro" \
+            zricethezav/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            dir /src --redact=100 --no-banner
+
+      - name: Semgrep CE · análisis estático
+        if: ${{ !cancelled() }}
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -w /src \
+            semgrep/semgrep@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402 \
+            semgrep scan --config p/default --metrics=off --disable-version-check --error --quiet .
+
+      - name: Trivy · dependencias e infraestructura
+        if: ${{ !cancelled() }}
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" \
+            aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            fs --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1 --no-progress /src
